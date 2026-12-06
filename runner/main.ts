@@ -143,7 +143,7 @@ export function redact(text: string): string {
 
 // ---------- Dauerhafter Zustand pro Issue (nur für den Runner) ----------
 
-type IssueState = { lostRetries?: number };
+type IssueState = { lostRetries?: number; imageNoted?: boolean };
 const stateFile = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "state", `${repo.replace("/", "__")}__${n}.json`);
 function getState(cfg: Config, repo: string, n: number): IssueState {
   try { return JSON.parse(readFileSync(stateFile(cfg, repo, n), "utf8")); } catch { return {}; }
@@ -665,7 +665,27 @@ async function lostJob(cfg: Config, repo: string, issue: Issue): Promise<boolean
   return false;
 }
 
-async function tickRepo(cfg: Config, repo: string, containers: Container[], slots: { free: number }) {
+/** Stufen, in denen ein Hinweis-Kommentar nichts verschiebt (sonst würde er eine Antwort des Menschen „verbrauchen“). */
+const IMAGE_HINWEIS_STUFEN = new Set(["new", "checking", "approved", "working", "accepting"]);
+
+/** Fehlt das Job-Image, sagt die Factory es einmal im Issue, statt den Lauf als „verloren“ zu verbuchen. */
+async function noteImageMissing(cfg: Config, repo: string, issue: Issue, current: string) {
+  const s = getState(cfg, repo, issue.number);
+  if (s.imageNoted || !IMAGE_HINWEIS_STUFEN.has(current)) return;
+  setState(cfg, repo, issue.number, { ...s, imageNoted: true });
+  log("image:waiting", { repo, issue: issue.number, image: cfg.image });
+  await comment(repo, issue.number, `waiting:${current === "accepting" ? "accept" : "build"}`,
+    `### ⏸️ Die Factory wartet auf ihr Job-Image\n\nAuf dem Server fehlt das Image \`${cfg.image}\`, ohne das kein Lauf starten kann. ` +
+    `Neu bauen mit \`factory-rollout\` (oder \`docker build -t ${cfg.image} -f image/Dockerfile .\` im Factory-Ordner).\n\n` +
+    `_Danach startet die Factory diesen Auftrag von selbst. Ein Kommentar ist nicht nötig._`);
+}
+
+/** Ist das Job-Image auf dem Server vorhanden? */
+export async function imageExists(image: string, run: (args: string[]) => Promise<unknown> = docker): Promise<boolean> {
+  return run(["image", "inspect", "--format", "{{.Id}}", image]).then(() => true, () => false);
+}
+
+async function tickRepo(cfg: Config, repo: string, containers: Container[], slots: { free: number; imageMissing?: boolean }) {
   const issues: Issue[] = (await listOpenIssues(cfg, repo))
     // Sub-Issues (z. B. Tickets aus /to-tickets) sind Teil ihrer Spec und keine eigenen Aufgaben
     .filter((i) => !i.parent);
@@ -740,7 +760,9 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     }
     if (!phase) continue;
     // Ein gemeinsamer Platz-Pool für alle Phasen. Ohne freien Platz bleibt das Issue in seinem Status und kommt beim nächsten Durchlauf dran.
+    if (slots.imageMissing) { await noteImageMissing(cfg, repo, issue, current ?? "new"); continue; }
     if (slots.free <= 0) continue;
+    if (getState(cfg, repo, issue.number).imageNoted) setState(cfg, repo, issue.number, { ...getState(cfg, repo, issue.number), imageNoted: false });
     if (lost && !(await lostJob(cfg, repo, issue))) continue;
 
     if (phase === "accept") {
@@ -778,7 +800,10 @@ async function tick(cfg: Config) {
   }
   containers = (await listContainers()).filter((c) => c.running);
   const improving = await improveRunning(cfg);
-  const slots = { free: cfg.maxParallel - containers.length - (improving ? 1 : 0) };
+  // Ohne Job-Image startet nichts: warten, statt Läufe als „verloren“ zu verbrauchen (Retro: Image war per Prune gelöscht)
+  const imageOk = await imageExists(cfg.image);
+  if (!imageOk) log("image:missing", { image: cfg.image });
+  const slots = { free: imageOk ? cfg.maxParallel - containers.length - (improving ? 1 : 0) : 0, imageMissing: !imageOk };
 
   // Ein fehlerhaftes Repo darf die anderen nicht blockieren
   for (const repo of cfg.repos) {
