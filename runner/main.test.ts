@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, lstat
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  buildPrompt, caddyConfig, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
+  buildPrompt, caddyConfig, humanCommentsSinceFactory, imageExists, lastFactoryMarker, readJobFile, redact,
   reworksSinceApproval, setFactoryLogin, writeJobFile, type Config,
 } from "./main.ts";
 
@@ -227,4 +227,16 @@ test("Fehlerkommentar enthält keine Server-Dateien und keine Tokens", async () 
     startedAt: "2026-11-11T10:00:00Z", finishedAt: "2026-11-11T10:05:00Z", exitCode: 1 });
   const posted = calls.map((x) => x.stdin).join("\n");
   assert.ok(!posted.includes("GEHEIM"));
+});
+
+// ---------- Job-Image ----------
+
+test("imageExists: vorhandenes Image wird erkannt", async () => {
+  const aufrufe: string[][] = [];
+  assert.equal(await imageExists("software-factory-job:latest", async (a) => { aufrufe.push(a); return "sha256:1"; }), true);
+  assert.deepEqual(aufrufe[0], ["image", "inspect", "--format", "{{.Id}}", "software-factory-job:latest"]);
+});
+
+test("imageExists: fehlendes Image ergibt false statt Fehler", async () => {
+  assert.equal(await imageExists("software-factory-job:latest", async () => { throw new Error("No such image"); }), false);
 });
