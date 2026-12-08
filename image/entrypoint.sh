@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Startet einen Factory-Job: Repo holen, Branch auschecken, Claude Code mit Playbook laufen lassen.
-# Erwartet: REPO, ISSUE, BRANCH, MODEL, WORKFLOW, GH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN (oder ANTHROPIC_API_KEY)
+# Erwartet: REPO, ISSUE, BRANCH, MODEL, EFFORT (optional), WORKFLOW, GH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN (oder ANTHROPIC_API_KEY)
 # und /work/prompt.md (vom Runner geschrieben).
 set -euo pipefail
 
@@ -8,6 +8,7 @@ log() { echo "[factory] $*"; }
 
 : "${REPO:?}" "${ISSUE:?}" "${BRANCH:?}"
 MODEL="${MODEL:-opus}"
+EFFORT="${EFFORT:-}"
 export PHASE="${PHASE:-build}"   # check = prüfen, build = entwickeln, accept = unabhängige Abnahme
 WORKFLOW="${WORKFLOW:-starter-kit}"
 
@@ -61,7 +62,7 @@ run_claude() {
   claude -p "$1" \
     --append-system-prompt-file "$PLAYBOOK" \
     --add-dir "/factory/workflows" \
-    --model "$MODEL" \
+    --model "$MODEL" ${EFFORT:+--effort "$EFFORT"} \
     --dangerously-skip-permissions \
     --output-format stream-json --verbose \
     >> /work/claude.jsonl 2>> /work/claude.err < /dev/null
@@ -124,7 +125,7 @@ $(step_text finish)"; CODE=$?
       duration_ms: (map(.duration_ms // 0) | add // 0), total_cost_usd: (map(.total_cost_usd // 0) | add // 0),
       result: (last.result // "")}' /work/claude.jsonl >> /work/claude.jsonl 2>/dev/null
 else
-  log "Starte Claude Code ($MODEL, Phase: $PHASE, Workflow: $WORKFLOW) für $REPO#$ISSUE auf $BRANCH"
+  log "Starte Claude Code ($MODEL${EFFORT:+, Effort $EFFORT}, Phase: $PHASE, Workflow: $WORKFLOW) für $REPO#$ISSUE auf $BRANCH"
   run_claude "$(cat /work/prompt.md)"; CODE=$?
 fi
 set -e

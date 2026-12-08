@@ -5,6 +5,7 @@
 set -euo pipefail
 : "${REPO:?}"
 MODEL="${MODEL:-opus}"
+EFFORT="${EFFORT:-}"
 export PHASE=improve
 
 gh auth setup-git >/dev/null
@@ -30,7 +31,7 @@ echo "[improve] $LINES Läufe in den Metriken, $RUNS Zusammenfassungen, Branch $
 set +e
 claude -p "Werte die bisherigen Läufe der Software Factory aus und schlage Verbesserungen vor, wie im Verbesserungs-Playbook beschrieben. Factory-Repo: $REPO (geklont unter /work/repo, Branch $BRANCH, Standard-Branch $DEFAULT_BRANCH). Daten: /data/metrics.jsonl ($LINES Läufe) und /data/runs ($RUNS Zusammenfassungen)." \
   --append-system-prompt-file "$PLAYBOOK" \
-  --model "$MODEL" \
+  --model "$MODEL" ${EFFORT:+--effort "$EFFORT"} \
   --dangerously-skip-permissions \
   --output-format stream-json --verbose \
   > /work/claude.jsonl 2> /work/claude.err
