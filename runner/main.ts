@@ -143,7 +143,7 @@ export function redact(text: string): string {
 
 // ---------- Dauerhafter Zustand pro Issue (nur für den Runner) ----------
 
-type IssueState = { lostRetries?: number; imageNoted?: boolean };
+type IssueState = { lostRetries?: number; imageNoted?: boolean; waitUntil?: number; waitPhase?: Phase; limitRetries?: number };
 const stateFile = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "state", `${repo.replace("/", "__")}__${n}.json`);
 function getState(cfg: Config, repo: string, n: number): IssueState {
   try { return JSON.parse(readFileSync(stateFile(cfg, repo, n), "utf8")); } catch { return {}; }
@@ -151,6 +151,22 @@ function getState(cfg: Config, repo: string, n: number): IssueState {
 function setState(cfg: Config, repo: string, n: number, s: IssueState) {
   mkdirSync(join(cfg.dataDir, "state"), { recursive: true });
   writeFileSync(stateFile(cfg, repo, n), JSON.stringify(s));
+}
+
+// ---------- Nutzungslimit des Claude-Kontos ----------
+
+const MAX_LIMIT_RETRIES = 5;
+
+/** Zeitpunkt, ab dem es weitergehen kann, aus „You've hit your 5-hour limit · resets 11:30pm (UTC)“. Sonst null. */
+export function parseLimitReset(text: string, now = Date.now()): number | null {
+  const m = text.match(/hit your [^\n]{0,40}limit[^\n]{0,10}resets (\d{1,2})(?::(\d{2}))?\s*(am|pm) \(UTC\)/i);
+  if (!m) return null;
+  const hour = (Number(m[1]) % 12) + (m[3].toLowerCase() === "pm" ? 12 : 0);
+  const at = new Date(now);
+  at.setUTCHours(hour, Number(m[2] ?? 0), 0, 0);
+  // Liegt die Uhrzeit mehr als eine Stunde zurück, ist morgen gemeint; knapp vorbei heißt: jetzt geht es.
+  if (at.getTime() < now - 3_600_000) at.setUTCDate(at.getUTCDate() + 1);
+  return at.getTime() + 120_000;
 }
 
 // ---------- GitHub ----------
@@ -472,6 +488,16 @@ async function finish(cfg: Config, c: Container, reason?: string) {
     const issue = JSON.parse(await gh(["issue", "view", String(c.issue), "-R", c.repo, "--json", "number,title,body,url,labels,comments"]));
     await setStage(c.repo, issue, "failed");
     await syncBoard(cfg, issue.url, "failed");
+    const waitUntil = parseLimitReset(detail);
+    const retries = (getState(cfg, c.repo, c.issue).limitRetries ?? 0) + 1;
+    if (waitUntil && retries <= MAX_LIMIT_RETRIES) {
+      setState(cfg, c.repo, c.issue, { ...getState(cfg, c.repo, c.issue), waitUntil, waitPhase: c.phase, limitRetries: retries });
+      const um = new Date(waitUntil).toISOString().slice(11, 16);
+      await comment(c.repo, c.issue, `failed:${c.phase}`,
+        `### ⏳ Nutzungslimit erreicht\n\nDie Factory macht um ${um} UTC von selbst weiter (Versuch ${retries} von ${MAX_LIMIT_RETRIES}). Du musst nichts tun.`);
+      await docker(["rm", "-f", c.name]).catch(() => {});
+      return;
+    }
     await comment(c.repo, c.issue, `failed:${c.phase}`,
       `### ⚠️ Der Lauf wurde ohne gültiges Ergebnis beendet\n\n**Grund:** ${problem}\n\n` +
       (detail ? "Letzte Ausgabe:\n```\n" + detail + "\n```\n\n" : "") +
@@ -754,6 +780,9 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     else if (answered && current === "question") { phase = (marker?.phase as Phase) ?? "check"; mode = "answer"; }
     else if (answered && current === "rejected") { phase = "check"; mode = "answer"; }
     else if (answered && current === "failed") { phase = (marker?.phase as Phase) ?? "build"; mode = "retry"; }
+    else if (current === "failed" && (getState(cfg, repo, issue.number).waitUntil ?? Infinity) <= Date.now()) {
+      phase = getState(cfg, repo, issue.number).waitPhase ?? "build"; mode = "retry";            // Nutzungslimit ist zurückgesetzt
+    }
     else if (answered && current === "review") {
       prUrl = (await findPr(repo, issue.number, "open"))?.url;
       if (prUrl) { phase = "build"; mode = "change-request"; }
@@ -764,6 +793,7 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     if (slots.free <= 0) continue;
     if (getState(cfg, repo, issue.number).imageNoted) setState(cfg, repo, issue.number, { ...getState(cfg, repo, issue.number), imageNoted: false });
     if (lost && !(await lostJob(cfg, repo, issue))) continue;
+    if (getState(cfg, repo, issue.number).waitUntil) setState(cfg, repo, issue.number, { ...getState(cfg, repo, issue.number), waitUntil: undefined });
 
     if (phase === "accept") {
       if (!prUrl) prUrl = (await findPr(repo, issue.number, "open"))?.url;

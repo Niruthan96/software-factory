@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildPrompt, caddyConfig, humanCommentsSinceFactory, imageExists, lastFactoryMarker, readJobFile, redact,
-  reworksSinceApproval, setFactoryLogin, writeJobFile, type Config,
+  reworksSinceApproval, setFactoryLogin, writeJobFile, parseLimitReset, type Config,
 } from "./main.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "sf-test-"));
@@ -19,6 +19,25 @@ const cfg = (extra: Partial<Config> = {}): Config => ({
 });
 const c = (login: string, body: string) => ({ author: { login }, body, createdAt: "2026-11-11T10:00:00Z" });
 const issue = (comments: any[]) => ({ number: 7, title: "T", body: "B", url: "u", labels: [], comments });
+
+// ---------- Nutzungslimit ----------
+
+const utc = (s: string) => Date.parse(`2026-12-08T${s}:00Z`);
+
+test("parseLimitReset liest die Uhrzeit und gibt zwei Minuten Luft", () => {
+  assert.equal(parseLimitReset("You've hit your 5-hour limit · resets 11:30pm (UTC)", utc("22:00")), utc("23:32"));
+  assert.equal(parseLimitReset("You've hit your 5-hour limit · resets 6pm (UTC)", utc("17:00")), utc("18:02"));
+});
+
+test("parseLimitReset meint morgen, wenn die Uhrzeit lange vorbei ist, und jetzt, wenn knapp", () => {
+  assert.equal(parseLimitReset("You've hit your 5-hour limit · resets 1:00am (UTC)", utc("23:00")), utc("01:02") + 86_400_000);
+  assert.equal(parseLimitReset("You've hit your 5-hour limit · resets 6:30pm (UTC)", utc("18:35")), utc("18:32"));
+});
+
+test("parseLimitReset erkennt nur die Limit-Meldung", () => {
+  assert.equal(parseLimitReset("Tests rot, resets 6pm (UTC)"), null);
+  assert.equal(parseLimitReset("You've hit your weekly limit · resets Dec 12, 3pm (UTC)"), null);
+});
 
 // ---------- Dateien aus dem Job-Ordner ----------
 
