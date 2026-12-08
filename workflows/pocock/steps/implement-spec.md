@@ -2,8 +2,11 @@
 
 Du läufst unbeaufsichtigt in der Software Factory. Spec = das Issue oben, Tickets = seine Sub-Issues.
 
-- **Integrations-Branch ist `factory/$ISSUE`.** Er ist bereits ausgecheckt. Lege keinen anderen an. Pushe ihn (`git push -u origin factory/$ISSUE`) nach dem ersten Merge eines Tickets.
-- Öffne dann einen **Entwurfs-PR** von `factory/$ISSUE` gegen `$FACTORY_DEFAULT_BRANCH`. Im PR-Text stehen `Closes #$ISSUE` und je Ticket `Closes #<ticket>`. Schreibe den PR-Text nach dem Skill `pr`.
+- **Integrations-Branch ist `factory/$ISSUE`.** Er ist bereits ausgecheckt. Lege keinen anderen an.
+- **Ein Ticket nach dem anderen**, in der Reihenfolge der Abhängigkeiten. Erst wenn ein Ticket in `factory/$ISSUE` gemergt und gepusht ist, beginnt das nächste.
+- **Nach jedem Ticket pushen** (`git push -u origin factory/$ISSUE`). Der Lauf kann jederzeit am Zeit- oder Nutzungslimit enden, nur Gepushtes bleibt erhalten.
+- **Unteraufgaben im Vordergrund** und auf ihr Ergebnis warten. Am Ende eines Schritts läuft nichts mehr im Hintergrund.
+- Öffne nach dem ersten Push einen **Entwurfs-PR** von `factory/$ISSUE` gegen `$FACTORY_DEFAULT_BRANCH`. Im PR-Text stehen `Closes #$ISSUE` und je Ticket `Closes #<ticket>`. Schreibe den PR-Text nach dem Skill `pr`.
 - Gibt es schon einen offenen PR für `factory/$ISSUE`, nutze ihn weiter.
 - Arbeite **nur offene Tickets** ab. Bereits erledigte (geschlossene) Tickets nicht erneut umsetzen.
 - Halte dich an `docs/stack.md` und die Stack-Regeln unter `/factory/workflows/starter-kit/stacks/`.
